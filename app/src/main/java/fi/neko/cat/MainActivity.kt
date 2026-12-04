@@ -3,6 +3,7 @@ package fi.neko.cat
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -39,7 +41,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Kissa kävelee, istuu, nuolee tassuaan ja nukkuu muiden sovellusten päällä.\n" +
+            text = "Kissa kävelee, istuu, nukkuu, hyppii, kiipeää reunoilla ja leikkii pallolla.\n" +
                 "Napauta: silitä. Raahaa: siirrä. Pitkä painallus: vaihda väri."
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(16))
@@ -71,7 +73,7 @@ class MainActivity : Activity() {
                 contentDescription = p.name
                 setOnClickListener {
                     prefs.edit().putInt(CatService.KEY_COLOR, i).apply()
-                    updateSwatches(prefs.getInt(CatService.KEY_COLOR, 0))
+                    updateSwatches(i)
                 }
             }
             swatches.add(v)
@@ -97,7 +99,34 @@ class MainActivity : Activity() {
             })
         })
 
+        root.addView(toggle(prefs, "Pallo (kissa leikkii, voit heittää sitä)", CatService.KEY_BALL, false))
+        root.addView(toggle(prefs, "Näytä ilmoitukset kissan kautta", CatService.KEY_NOTIF, false) { on ->
+            if (on && !notificationAccessGranted()) {
+                Toast.makeText(this, "Salli Neko Catille ilmoitusten luku", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        })
+        root.addView(toggle(prefs, "Kissa reagoi akun tilaan", CatService.KEY_BATTERY, true))
+
         setContentView(root)
+    }
+
+    private fun toggle(
+        prefs: SharedPreferences, label: String, key: String, default: Boolean,
+        onChange: (Boolean) -> Unit = {}
+    ) = Switch(this).apply {
+        text = label
+        isChecked = prefs.getBoolean(key, default)
+        setPadding(0, dp(12), 0, dp(4))
+        setOnCheckedChangeListener { _, on ->
+            prefs.edit().putBoolean(key, on).apply()
+            onChange(on)
+        }
+    }
+
+    private fun notificationAccessGranted(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+        return enabled?.contains(packageName) == true
     }
 
     private fun updateSwatches(selected: Int) {

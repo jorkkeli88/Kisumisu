@@ -10,7 +10,9 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class CatState { WALK, SIT, LICK, SLEEP }
+enum class CatState { WALK, SIT, LICK, SLEEP, JUMP, CLIMB, PLAY }
+
+enum class Wall { NONE, LEFT, RIGHT }
 
 class CatPalette(val name: String, val fur: Int, val dark: Int, val whisker: Int)
 
@@ -29,6 +31,11 @@ class CatView(context: Context) : View(context) {
     var state = CatState.WALK
     var moving = true
     var facingRight = true
+
+    // Seinällä kiivetessä kissa piirretään kierrettynä; ikkunan mitat vaihdetaan palvelussa
+    var wall = Wall.NONE
+    var tired = false
+
     var palette = PALETTES[0]
         set(value) {
             field = value
@@ -47,6 +54,7 @@ class CatView(context: Context) : View(context) {
     private val eyeWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F7D0.toInt() }
     private val pupil = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A1A.toInt() }
     private val nose = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8707A.toInt() }
+    private val tongue = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF28B9B.toInt() }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -77,7 +85,7 @@ class CatView(context: Context) : View(context) {
 
     fun tick() {
         phase += when {
-            state == CatState.WALK && moving -> 0.35f
+            (state == CatState.WALK || state == CatState.PLAY || state == CatState.CLIMB) && moving -> 0.35f
             state == CatState.LICK -> 0.3f
             state == CatState.SLEEP -> 0.05f
             else -> 0.08f
@@ -92,22 +100,29 @@ class CatView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val u = w / 100f
-        val ground = h - 4 * u
+        val rotated = wall != Wall.NONE
+        val lw = (if (rotated) height else width).toFloat()
+        val lh = (if (rotated) width else height).toFloat()
+        val u = lw / 100f
+        val ground = lh - 4 * u
 
         canvas.save()
-        if (!facingRight) canvas.scale(-1f, 1f, w / 2, h / 2)
+        when (wall) {
+            Wall.RIGHT -> { canvas.translate(0f, height.toFloat()); canvas.rotate(-90f) }
+            Wall.LEFT -> { canvas.translate(width.toFloat(), 0f); canvas.rotate(90f) }
+            Wall.NONE -> {}
+        }
+        if (!facingRight) canvas.scale(-1f, 1f, lw / 2, lh / 2)
         when (state) {
-            CatState.WALK -> drawWalk(canvas, u, ground)
+            CatState.WALK, CatState.PLAY, CatState.CLIMB -> drawWalk(canvas, u, ground, false)
+            CatState.JUMP -> drawWalk(canvas, u, ground, true)
             CatState.SIT -> drawSit(canvas, u, ground, false)
             CatState.LICK -> drawSit(canvas, u, ground, true)
             CatState.SLEEP -> drawSleep(canvas, u, ground)
         }
         canvas.restore()
 
-        drawEffects(canvas, u)
+        if (!rotated) drawEffects(canvas, u)
     }
 
     // Raidat selän päälle: pystyviivat ellipsin yläreunasta alaspäin
@@ -138,14 +153,13 @@ class CatView(context: Context) : View(context) {
         c.drawPath(ears, furDark)
         c.drawCircle(hx, hy, r, fur)
 
-        // otsaraidat
         val stripe = stroke(palette.dark, 1.8f * u)
         c.drawLine(hx, hy - r, hx, hy - r * 0.45f, stripe)
         c.drawLine(hx - r * 0.3f, hy - r * 0.97f, hx - r * 0.25f, hy - r * 0.6f, stripe)
         c.drawLine(hx + r * 0.3f, hy - r * 0.97f, hx + r * 0.25f, hy - r * 0.6f, stripe)
 
         val ey = hy - r * 0.05f
-        if (sleeping) {
+        if (sleeping || tired) {
             val p = stroke(0xFF1A1A1A.toInt(), 1.2f * u)
             c.drawLine(hx - r * 0.6f, ey, hx - r * 0.2f, ey, p)
             c.drawLine(hx + r * 0.2f, ey, hx + r * 0.6f, ey, p)
@@ -180,16 +194,24 @@ class CatView(context: Context) : View(context) {
         }
     }
 
-    private fun drawWalk(c: Canvas, u: Float, ground: Float) {
-        val swing = if (moving) sin(phase) * 8 * u else 0f
+    private fun drawWalk(c: Canvas, u: Float, ground: Float, airborne: Boolean) {
         val bodyBottom = ground - 14 * u
         val leg = stroke(palette.dark, 6 * u)
-        c.drawLine(30 * u, bodyBottom, 30 * u + swing, ground, leg)
-        c.drawLine(40 * u, bodyBottom, 40 * u - swing, ground, leg)
-        c.drawLine(62 * u, bodyBottom, 62 * u - swing, ground, leg)
-        c.drawLine(72 * u, bodyBottom, 72 * u + swing, ground, leg)
+        if (airborne) {
+            // takajalat taakse, etujalat eteen
+            c.drawLine(30 * u, bodyBottom, 20 * u, ground - 4 * u, leg)
+            c.drawLine(40 * u, bodyBottom, 31 * u, ground - 2 * u, leg)
+            c.drawLine(62 * u, bodyBottom, 74 * u, ground - 2 * u, leg)
+            c.drawLine(72 * u, bodyBottom, 84 * u, ground - 6 * u, leg)
+        } else {
+            val swing = if (moving) sin(phase) * 8 * u else 0f
+            c.drawLine(30 * u, bodyBottom, 30 * u + swing, ground, leg)
+            c.drawLine(40 * u, bodyBottom, 40 * u - swing, ground, leg)
+            c.drawLine(62 * u, bodyBottom, 62 * u - swing, ground, leg)
+            c.drawLine(72 * u, bodyBottom, 72 * u + swing, ground, leg)
+        }
 
-        val wag = sin(phase * 0.7f) * 6 * u
+        val wag = if (airborne) 0f else sin(phase * 0.7f) * 6 * u
         val tail = Path().apply {
             moveTo(24 * u, ground - 28 * u)
             quadTo(8 * u, ground - 34 * u, 10 * u + wag, ground - 58 * u)
@@ -207,38 +229,53 @@ class CatView(context: Context) : View(context) {
     private fun drawSit(c: Canvas, u: Float, ground: Float, licking: Boolean) {
         val wag = sin(phase * 0.5f) * 3 * u
         val tail = Path().apply {
-            moveTo(32 * u, ground - 5 * u)
+            moveTo(30 * u, ground - 4 * u)
             quadTo(6 * u, ground + 1 * u, 10 * u + wag, ground - 26 * u)
         }
         c.drawPath(tail, stroke(palette.fur, 6 * u))
 
-        val cx = 46 * u
-        val cy = ground - 24 * u
-        c.drawOval(RectF(28 * u, cy - 24 * u, 64 * u, cy + 24 * u), fur)
-        c.drawOval(RectF(26 * u, ground - 24 * u, 54 * u, ground), shade)
-
-        // raidat selässä (vasen reuna)
+        // vartalo ja reisi
+        val cx = 48 * u
+        val cy = ground - 26 * u
+        c.drawOval(RectF(30 * u, cy - 24 * u, 66 * u, cy + 22 * u), fur)
         val p = stroke(palette.dark, 3 * u)
-        for (dy in listOf(-18f, -10f, -2f, 6f)) {
+        for (dy in listOf(-18f, -10f, -2f)) {
             val y = cy + dy * u
             val k = (y - cy) / (24 * u)
             val xl = cx - 18 * u * sqrt(1 - k * k)
             c.drawLine(xl + 1.5f * u, y, xl + 9 * u, y, p)
         }
+        c.drawOval(RectF(28 * u, ground - 28 * u, 56 * u, ground - 2 * u), shade)
 
-        val legs = stroke(palette.dark, 6 * u)
-        c.drawLine(57 * u, ground - 14 * u, 57 * u, ground - 1 * u, legs)
-        if (!licking) c.drawLine(66 * u, ground - 14 * u, 66 * u, ground - 1 * u, legs)
+        // takajalka, jonka tassu näkyy eteenpäin
+        c.drawOval(RectF(40 * u, ground - 6 * u, 62 * u, ground), furDark)
 
-        val hx = 62 * u
-        val hy = ground - 50 * u
+        val legs = stroke(palette.dark, 5 * u)
+        // etujalat, tassut maassa
+        c.drawLine(58 * u, ground - 20 * u, 58 * u, ground - 3 * u, legs)
+        c.drawOval(RectF(54 * u, ground - 5 * u, 64 * u, ground), furDark)
+        if (!licking) {
+            c.drawLine(66 * u, ground - 20 * u, 66 * u, ground - 3 * u, legs)
+            c.drawOval(RectF(62 * u, ground - 5 * u, 73 * u, ground), furDark)
+        }
+
+        val hx = if (licking) 66 * u else 63 * u
+        val hy = ground - (if (licking) 46 else 50) * u
         val r = 14 * u
         drawHead(c, hx, hy, r, u, false)
 
         if (licking) {
-            // nostettu tassu kasvojen luona
-            val lift = sin(phase * 3) * 2 * u
-            c.drawLine(66 * u, ground - 14 * u, hx + 3 * u, hy + r * 0.85f + lift, stroke(palette.dark, 6 * u))
+            val lift = sin(phase * 3) * 2.5f * u
+            val pawY = hy + r * 0.72f + lift
+            if (sin(phase * 3) > 0) c.drawOval(RectF(hx - 2 * u, hy + r * 0.62f, hx + 2.5f * u, hy + r * 0.95f), tongue)
+            // koukistettu etujalka: olka → kyynärpää → tassu suun luona
+            val arm = Path().apply {
+                moveTo(66 * u, ground - 24 * u)
+                lineTo(77 * u, ground - 20 * u)
+                lineTo(hx + 4 * u, pawY)
+            }
+            c.drawPath(arm, stroke(palette.dark, 5 * u))
+            c.drawCircle(hx + 4 * u, pawY, 3.4f * u, furDark)
         }
     }
 
